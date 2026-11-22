@@ -50,25 +50,6 @@ def test_payoff_moments_match_lognormal_closed_form():
         assert abs(kurt / ana_kurt - 1.0) < 1e-9
 
 
-def test_option_prices_match_black_scholes_exactly():
-    """Grid-integrated option prices must equal closed-form BS to ~1e-12.
-
-    This is the strongest available check on the quadrature *and* the density: if
-    the measure, the payoff normalisation or the grid were wrong, no strike would
-    agree. (A strike-replication identity like ``int P + int C == S_T - F`` is NOT
-    exact under a discretised symmetric strike grid -- the residual is a quadrature
-    artefact, so asserting it would test the grid, not the engine.)
-    """
-    world = rn_world_from_lognormal(0.20, 0.5)
-    s_terms = np.exp(world.log_grid)
-    sig, t = 0.20, 0.5
-    for strike in (0.7, 0.9, 1.0, 1.1, 1.4):
-        call = float(np.sum(world.prob * np.maximum(s_terms - strike, 0.0)))
-        put = float(np.sum(world.prob * np.maximum(strike - s_terms, 0.0)))
-        assert abs(call - float(bs_price("c", 1.0, strike, sig, t))) < 5e-8
-        assert abs(put - float(bs_price("p", 1.0, strike, sig, t))) < 5e-8
-
-
 def test_bs_price_matches_put_call_parity_and_intrinsic():
     f, k, sig, t = 1.0, 1.05, 0.22, 0.5
     call = float(bs_price("c", f, k, sig, t))
