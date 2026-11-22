@@ -540,7 +540,7 @@ class VolatilityFacade:
 if __name__ == "__main__":
     volatility = VolatilityFacade("QQQ")
     # Visualize different time-frame return distributions
-    # volatility.visualize_percentage_change('weekly')
+    #volatility.visualize_percentage_change('weekly')
     print(volatility.get_past_week_price_and_log_returns())
 
     # Calculate volatility metrics
