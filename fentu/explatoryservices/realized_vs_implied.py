@@ -5,10 +5,10 @@ A butterfly is only worth launching when the volatility the market is charging
 (implied) is at least as large as the volatility that has actually been
 realizing over the last 10 trading days. 
 
-The implied leg is the index's ~30-day implied volatility (^VXN for QQQ, ^VIX
-as the fallback); the realized leg is deliberately the last 10 trading days,
-because a 10-day window is the launch horizon this gate was asked to answer.
+The implied leg is read from the index's ~30-day implied volatility
+(^VXN for QQQ, ^VIX as the fallback) close.
 
+The realized leg is computed from QQQ's own close prices 
 """
 
 from dataclasses import dataclass
@@ -138,12 +138,7 @@ class VolatilityGate:
 
 
 def annualized_realized_vol(returns, window=REALIZED_WINDOW):
-    """Annualized population std of the last `window` daily log returns.
-
-    MAD is the headline vol elsewhere in this codebase, but implied volatility
-    is quoted as a standard deviation, so the comparison has to be like for
-    like: std, annualized by sqrt(trading days).
-    """
+    """Annualized population std of the last `window` daily log returns."""
     recent = returns.dropna().tail(window)
     if len(recent) < 2:
         raise ValueError(
