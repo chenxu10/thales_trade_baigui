@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 
 import sys
-from fentu.explatoryservices.volcalculator import VolatilityFacade
+from fentu.explatoryservices.realized_vs_implied import show_butterfly_gate
+from fentu.explatoryservices.volcalculator import ReturnsRepository, VolatilityFacade
 
 def main():
     if len(sys.argv) < 3:
@@ -10,6 +11,8 @@ def main():
         print("Example: see_change monthly SPY")
         print("Example: see_change monthly SPY 2026-03-01 2026-06-01")
         print("Example: see_change daily portfolio")
+        print("Note: daily also answers \"is 10-day realized at or below implied?\"")
+        print("      (the butterfly timing gate) for the ticker's implied index.")
         sys.exit(1)
 
     timeframe = sys.argv[1].lower()
@@ -38,6 +41,11 @@ def main():
         return
 
     volatility = VolatilityFacade(ticker, start_date=start_date, end_date=end_date)
+    if timeframe == 'daily':
+        show_butterfly_gate(
+            ticker,
+            repository=ReturnsRepository(start_date=start_date, end_date=end_date),
+        )
     volatility.visualize_percentage_change(timeframe)
 
 if __name__ == "__main__":

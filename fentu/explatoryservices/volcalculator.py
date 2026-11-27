@@ -194,9 +194,18 @@ class ReturnsRepository:
         """Full ^VIX open_high_low_close history (1990 -> today), unfiltered."""
         return self._raw_open_high_low_close(VIX_TICKER)
 
+    def get_index_prices(self, instrument):
+        """Daily close history for an INDEX ticker (^VIX, ^VXN), unfiltered.
+
+        Index data is deliberately not clipped to the ETF's start/end window:
+        the VIX subplot wants the full 1990 -> today history, and the
+        realized-vs-implied gate pairs the index with the ETF by date instead.
+        """
+        return self._raw_open_high_low_close(instrument)['Close']
+
     def get_vix_prices(self):
         """Full ^VIX daily close history (1990 -> today), unfiltered."""
-        return self.get_vix_open_high_low_close()['Close']
+        return self.get_index_prices(VIX_TICKER)
 
 
 # ---------------------------------------------------------------------------
