@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 
 import sys
-from fentu.explatoryservices.realized_vs_implied import show_butterfly_gate
+from fentu.explatoryservices.realized_vs_implied_chart import show_butterfly_gate
 from fentu.explatoryservices.volcalculator import ReturnsRepository, VolatilityFacade
 
 def main():
@@ -44,6 +44,7 @@ def main():
     if timeframe == 'daily':
         show_butterfly_gate(
             ticker,
+            returns=volatility.daily_returns,  # fetched once, shared with the QQ panel
             repository=ReturnsRepository(start_date=start_date, end_date=end_date),
         )
     volatility.visualize_percentage_change(timeframe)

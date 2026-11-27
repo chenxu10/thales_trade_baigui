@@ -34,12 +34,15 @@ matplotlib.use("Agg")  # headless rendering for tests
 import matplotlib.pyplot as plt
 
 from fentu.explatoryservices.realized_vs_implied import (
-    RealizedVsImpliedChart,
     VolatilityGate,
     annualized_realized_vol,
-    evaluate_gate,
+    build_gate_view,
     implied_ticker_for,
+    report_gate,
     rolling_annualized_realized_vol,
+)
+from fentu.explatoryservices.realized_vs_implied_chart import (
+    RealizedVsImpliedChart,
     show_butterfly_gate,
 )
 
@@ -135,7 +138,7 @@ class TestGateAlignment:
         # The implied index is two trading days stale, as ^VXN often is.
         implied = _flat_implied(28, implied_points)
 
-        gate = evaluate_gate(returns, implied, window=10)
+        gate = build_gate_view(returns, implied, window=10).gate
 
         assert gate.as_of == returns.index[27]
         assert gate.implied == pytest.approx(implied_points / 100)
@@ -143,17 +146,20 @@ class TestGateAlignment:
         assert gate.is_good_time is True
 
     def test_no_verdict_without_enough_history(self):
-        assert evaluate_gate(_alt_returns(5), _flat_implied(5, 18.0), window=10) is None
+        view = build_gate_view(_alt_returns(5), _flat_implied(5, 18.0), window=10)
+
+        assert view.gate is None
 
 
 class TestChart:
     def _chart(self, returns, implied):
+        view = build_gate_view(returns, implied)
         chart = RealizedVsImpliedChart(instrument="QQQ", implied_label="VXN")
-        fig = chart.plot(returns, implied)
-        return fig, chart
+        fig = chart.plot(view)
+        return fig, view
 
     def test_draws_both_series_and_shades_the_good_stretch(self):
-        fig, chart = self._chart(_alt_returns(40), _flat_implied(40, 30.0))
+        fig, view = self._chart(_alt_returns(40), _flat_implied(40, 30.0))
         ax = fig.axes[0]
 
         labels = [line.get_label() for line in ax.get_lines()]
@@ -161,38 +167,37 @@ class TestChart:
         assert any("implied" in label for label in labels)
         # Green/red shading of the stretches, not just two bare lines.
         assert len(ax.collections) >= 1
-        assert chart.gate is not None and chart.gate.is_good_time is True
+        assert view.gate is not None and view.gate.is_good_time is True
         plt.close(fig)
 
     def test_banner_says_no_when_realized_runs_hot(self):
-        fig, chart = self._chart(
+        fig, view = self._chart(
             _alt_returns(40, daily_move=0.03), _flat_implied(40, 5.0))
 
         banner = " ".join(text.get_text() for text in fig.axes[0].texts)
-        assert chart.gate.is_good_time is False
+        assert view.gate.is_good_time is False
         assert "not a good time" in banner.lower()
         plt.close(fig)
 
     def test_reports_unavailable_implied_instead_of_raising(self):
-        fig, chart = self._chart(_alt_returns(40), pd.Series(dtype=float))
+        fig, view = self._chart(_alt_returns(40), pd.Series(dtype=float))
 
-        assert chart.gate is None
+        assert view.gate is None
         surface = " ".join(text.get_text() for text in fig.axes[0].texts)
         assert "unavailable" in surface.lower()
         plt.close(fig)
 
 
 class _FakeRepository:
-    """Duck-typed stand-in for ReturnsRepository: no network, no disk."""
+    """Duck-typed stand-in for ReturnsRepository: implied index only, no I/O.
 
-    def __init__(self, returns, implied_points=None, implied_fails=False):
-        self._returns = returns
+    It deliberately has no `get_returns`: the gate takes the returns from its
+    caller, so a regression that re-fetches them fails here with AttributeError.
+    """
+
+    def __init__(self, implied_points=None, implied_fails=False):
         self._implied_points = implied_points
         self._implied_fails = implied_fails
-
-    def get_returns(self, instrument, period_length):
-        assert period_length == 1, "the gate is defined on daily returns"
-        return self._returns
 
     def get_index_prices(self, instrument):
         if self._implied_fails:
@@ -202,10 +207,9 @@ class _FakeRepository:
 
 class TestShowButterflyGate:
     def test_prints_the_verdict_and_names_the_implied_index(self, capsys):
-        repository = _FakeRepository(
-            returns=_alt_returns(40), implied_points=_flat_implied(40, 30.0))
+        repository = _FakeRepository(implied_points=_flat_implied(40, 30.0))
 
-        gate = show_butterfly_gate("qqq", repository=repository)
+        gate = show_butterfly_gate("qqq", _alt_returns(40), repository=repository)
 
         printed = capsys.readouterr().out
         assert gate.is_good_time is True
@@ -215,10 +219,9 @@ class TestShowButterflyGate:
         plt.close("all")
 
     def test_missing_implied_index_is_reported_not_raised(self, capsys):
-        repository = _FakeRepository(
-            returns=_alt_returns(40), implied_fails=True)
+        repository = _FakeRepository(implied_fails=True)
 
-        gate = show_butterfly_gate("QQQ", repository=repository)
+        gate = show_butterfly_gate("QQQ", _alt_returns(40), repository=repository)
 
         assert gate is None
         assert "unavailable" in capsys.readouterr().out.lower()
@@ -259,13 +262,50 @@ class TestSeeChangeWiring:
         return gate, facade
 
     def test_daily_asks_the_gate_for_the_ticker(self):
-        gate, _ = self._run(["daily", "qqq"])
+        gate, facade = self._run(["daily", "qqq"])
 
         gate.assert_called_once()
         assert gate.call_args.args[0] == "QQQ"
+        # The gate must reuse the facade's series, not fetch its own snapshot.
+        assert gate.call_args.kwargs["returns"] is facade.daily_returns
 
     def test_monthly_leaves_the_gate_alone(self):
         gate, facade = self._run(["monthly", "QQQ"])
 
         gate.assert_not_called()
         facade.visualize_percentage_change.assert_called_once_with("monthly")
+
+
+class TestGateView:
+    def test_the_drawn_series_ends_on_the_gates_as_of_date(self):
+        """One join: the banner's date and the plotted series are the same data."""
+        returns = _alt_returns(40)
+        implied = _flat_implied(36, 30.0)  # implied index four trading days staler
+
+        view = build_gate_view(returns, implied)
+
+        assert view.gate.as_of == implied.index[-1]
+        assert view.realized.index[-1] == view.gate.as_of
+        assert view.implied.index[-1] == view.gate.as_of
+
+
+class TestReportGate:
+    """The terminal line must be testable without drawing anything."""
+
+    def test_reports_the_verdict_with_caps_readable_numbers(self, capsys):
+        gate = VolatilityGate(as_of=_dates(1)[0], realized=0.124, implied=0.385,
+                              window=10)
+        figures_before = plt.get_fignums()
+
+        report_gate("QQQ", "^VXN", gate)
+
+        printed = capsys.readouterr().out
+        assert "QQQ" in printed
+        assert "^VXN" in printed
+        assert "12.4%" in printed and "38.5%" in printed
+        assert plt.get_fignums() == figures_before
+
+    def test_reports_unavailable_instead_of_a_verdict(self, capsys):
+        report_gate("QQQ", "^VXN", None)
+
+        assert "unavailable" in capsys.readouterr().out.lower()
