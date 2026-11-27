@@ -9,8 +9,6 @@ The implied leg is the index's ~30-day implied volatility (^VXN for QQQ, ^VIX
 as the fallback); the realized leg is deliberately the last 10 trading days,
 because a 10-day window is the launch horizon this gate was asked to answer.
 
-Nothing here imports matplotlib: the chart and the terminal presenter live in
-`realized_vs_implied_chart.py`, so a text consumer pays only for numpy/pandas.
 """
 
 from dataclasses import dataclass
