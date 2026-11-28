@@ -2,12 +2,22 @@
 
 import sys
 from fentu.explatoryservices.realized_vs_implied_chart import present_butterfly_gate
-from fentu.explatoryservices.volcalculator import ReturnsRepository, VolatilityFacade
+from fentu.explatoryservices.volcalculator import (
+    PERIOD_RESAMPLE_RULE,
+    ReturnsRepository,
+    VolatilityFacade,
+)
+
+# The CLI's vocabulary comes from the facade's resample table, not a second
+# list kept here: adding a period edits volcalculator, never the help text too.
+TIMEFRAMES = tuple(PERIOD_RESAMPLE_RULE)
+TIMEFRAME_MENU = ", ".join(TIMEFRAMES)
+
 
 def main():
     if len(sys.argv) < 3:
         print("Usage: see_change <timeframe> <ticker> [start_date] [end_date]")
-        print("Timeframes: daily, weekly, monthly, yearly")
+        print(f"Timeframes: {TIMEFRAME_MENU}")
         print("Example: see_change monthly SPY")
         print("Example: see_change monthly SPY 2026-03-01 2026-06-01")
         print("Example: see_change daily portfolio")
@@ -28,11 +38,9 @@ def main():
         start_date = None
         end_date = None
 
-    valid_timeframes = {'daily', 'weekly', 'monthly', 'yearly'}
-
-    if timeframe not in valid_timeframes:
+    if timeframe not in TIMEFRAMES:
         print(f"Unknown timeframe: {timeframe}")
-        print("Valid options: daily, weekly, monthly, yearly")
+        print(f"Valid options: {TIMEFRAME_MENU}")
         sys.exit(1)
 
     if ticker == "PORTFOLIO":
