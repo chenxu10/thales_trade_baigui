@@ -25,23 +25,26 @@ def print_usage():
     print("      (the butterfly timing gate) for the ticker's implied index.")
 
 
+def parse_arguments(argv):
+    """Return (timeframe, ticker, start_date, end_date); dates may be None.
+
+    Quirk kept on purpose: more than four CLI arguments (dates included) drops
+    both dates, exactly as the old if/elif/else did.
+    """
+    timeframe, ticker = argv[1].lower(), argv[2].upper()
+    if len(argv) == 4:
+        return timeframe, ticker, argv[3], None
+    if len(argv) == 5:
+        return timeframe, ticker, argv[3], argv[4]
+    return timeframe, ticker, None, None
+
+
 def main():
     if len(sys.argv) < 3:
         print_usage()
         sys.exit(1)
 
-    timeframe = sys.argv[1].lower()
-    ticker = sys.argv[2].upper()
-
-    if len(sys.argv) == 4:
-        start_date = sys.argv[3]
-        end_date = None
-    elif len(sys.argv) == 5:
-        start_date = sys.argv[3]
-        end_date = sys.argv[4]
-    else:
-        start_date = None
-        end_date = None
+    timeframe, ticker, start_date, end_date = parse_arguments(sys.argv)
 
     if timeframe not in TIMEFRAMES:
         print(f"Unknown timeframe: {timeframe}")
