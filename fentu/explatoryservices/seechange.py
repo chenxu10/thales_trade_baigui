@@ -61,7 +61,7 @@ def main():
         present_butterfly_gate(
             ticker,
             returns=volatility.daily_returns,  # fetched once, shared with the QQ panel
-            repository=ReturnsRepository(start_date=start_date, end_date=end_date),
+            repository=ReturnsRepository(),  # implied index is unfiltered by design
         )
     volatility.visualize_percentage_change(timeframe)
 
