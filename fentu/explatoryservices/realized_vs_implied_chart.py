@@ -113,7 +113,7 @@ class RealizedVsImpliedChart:
         ax.set_axis_off()
 
 
-def show_butterfly_gate(ticker, returns, repository):
+def present_butterfly_gate(ticker, returns, repository):
     """Decide, print the verdict, and open the gate figure.
 
     `returns` is the ticker's daily log-return series; the caller passes the one
@@ -122,16 +122,17 @@ def show_butterfly_gate(ticker, returns, repository):
     on the same bar. `repository` only supplies the implied index. Returns the
     gate, or None when the implied index is missing.
     """
-    implied_ticker = implied_ticker_for(ticker)
+    instrument = ticker.upper()
+    implied_ticker = implied_ticker_for(instrument)
     implied_points = _fetch_implied_points(repository, implied_ticker)
 
     view = build_gate_view(returns, implied_points)
     chart = RealizedVsImpliedChart(
-        instrument=ticker.upper(),
+        instrument=instrument,
         implied_label=implied_ticker.lstrip("^"),
     )
     chart.plot(view)
-    report_gate(ticker.upper(), implied_ticker, view.gate)
+    report_gate(instrument, implied_ticker, view.gate)
     return view.gate
 
 

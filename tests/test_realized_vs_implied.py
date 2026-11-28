@@ -43,7 +43,7 @@ from fentu.explatoryservices.realized_vs_implied import (
 )
 from fentu.explatoryservices.realized_vs_implied_chart import (
     RealizedVsImpliedChart,
-    show_butterfly_gate,
+    present_butterfly_gate,
 )
 
 TRADING_DAYS = 252
@@ -205,11 +205,11 @@ class _FakeRepository:
         return self._implied_points
 
 
-class TestShowButterflyGate:
+class TestPresentButterflyGate:
     def test_prints_the_verdict_and_names_the_implied_index(self, capsys):
         repository = _FakeRepository(implied_points=_flat_implied(40, 30.0))
 
-        gate = show_butterfly_gate("qqq", _alt_returns(40), repository=repository)
+        gate = present_butterfly_gate("qqq", _alt_returns(40), repository=repository)
 
         printed = capsys.readouterr().out
         assert gate.is_good_time is True
@@ -221,7 +221,7 @@ class TestShowButterflyGate:
     def test_missing_implied_index_is_reported_not_raised(self, capsys):
         repository = _FakeRepository(implied_fails=True)
 
-        gate = show_butterfly_gate("QQQ", _alt_returns(40), repository=repository)
+        gate = present_butterfly_gate("QQQ", _alt_returns(40), repository=repository)
 
         assert gate is None
         assert "unavailable" in capsys.readouterr().out.lower()
@@ -252,11 +252,11 @@ class TestSeeChangeWiring:
         from unittest.mock import MagicMock, patch
         import fentu.explatoryservices.seechange as seechange
 
-        gate = MagicMock(name="show_butterfly_gate")
+        gate = MagicMock(name="present_butterfly_gate")
         facade = MagicMock(name="VolatilityFacade")
         with patch.object(seechange, "VolatilityFacade", return_value=facade), \
              patch.object(seechange, "ReturnsRepository"), \
-             patch.object(seechange, "show_butterfly_gate", gate), \
+             patch.object(seechange, "present_butterfly_gate", gate), \
              patch.object(sys, "argv", ["see_change"] + argv):
             seechange.main()
         return gate, facade
