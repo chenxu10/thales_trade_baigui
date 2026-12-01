@@ -14,7 +14,9 @@ Test list (Kent: written before the first test, kept visible):
 5. gate is a good time when realized <= implied (boundary included)
 6. gate is NOT a good time when realized > implied
 7. headline asks the 10-day question and states the answer in percentages
-8. implied_ticker_for maps QQQ to ^VXN and everything else to ^VIX
+8. implied_ticker_for only returns a proxy it can honestly compare against:
+   QQQ -> ^VXN, SPY -> ^VIX, and None for anything else. A 3x fund's realized
+   volatility can never be compared to a 1x index's implied volatility.
 9. gate aligns realized and implied on their last COMMON date, and reads
     index vol points (e.g. 18.0) as decimals (0.18) — the period label must
     never say "today" when the implied series stops earlier
@@ -126,9 +128,20 @@ class TestImpliedTicker:
     def test_qqq_uses_the_nasdaq_100_implied_index(self):
         assert implied_ticker_for("QQQ") == "^VXN"
 
-    def test_other_instruments_fall_back_to_vix(self):
+    def test_spy_uses_the_sp_500_implied_index(self):
         assert implied_ticker_for("SPY") == "^VIX"
-        assert implied_ticker_for("IBM") == "^VIX"
+
+    def test_undeclared_instrument_has_no_implied_proxy(self):
+        """IBM options are not priced by VIX, so the gate must say so, not guess."""
+        assert implied_ticker_for("IBM") is None
+
+    def test_leveraged_fund_is_never_compared_to_a_one_x_index(self):
+        """TQQQ's realized vol is ~3x the index vol that ^VIX/^VXN quote.
+
+        Comparing the two is a unit mismatch: realized is structurally 3x "too
+        hot", so the gate can only ever be red. No proxy is the honest answer.
+        """
+        assert implied_ticker_for("TQQQ") is None
 
 
 class TestGateAlignment:
@@ -198,8 +211,10 @@ class _FakeRepository:
     def __init__(self, implied_points=None, implied_fails=False):
         self._implied_points = implied_points
         self._implied_fails = implied_fails
+        self.implied_requests = []
 
     def get_index_prices(self, instrument):
+        self.implied_requests.append(instrument)
         if self._implied_fails:
             raise RuntimeError("yfinance hiccup")
         return self._implied_points
@@ -226,6 +241,20 @@ class TestPresentButterflyGate:
         assert gate is None
         assert "unavailable" in capsys.readouterr().out.lower()
         plt.close("all")
+
+    def test_instrument_without_an_implied_proxy_is_skipped_before_any_fetch(
+            self, capsys):
+        """TQQQ: no chart, no verdict, and no index fetch to compare against."""
+        repository = _FakeRepository(implied_points=_flat_implied(40, 30.0))
+        figures_before = plt.get_fignums()
+
+        gate = present_butterfly_gate("TQQQ", _alt_returns(40),
+                                      repository=repository)
+
+        assert gate is None
+        assert "butterfly gate skipped" in capsys.readouterr().out.lower()
+        assert repository.implied_requests == []
+        assert plt.get_fignums() == figures_before
 
 
 class TestIndexCloseSeam:

@@ -23,7 +23,9 @@ USAGE = (
     "Example: see_change monthly SPY 2026-03-01 2026-06-01\n"
     "Example: see_change daily portfolio\n"
     'Note: daily also answers "is 10-day realized at or below implied?"\n'
-    "      (the butterfly timing gate) for the ticker's implied index.\n"
+    "      (the butterfly timing gate) where an implied index is declared\n"
+    "      for the ticker (QQQ -> ^VXN, SPY -> ^VIX).\n"
+    "      Leveraged funds are skipped.\n"
 )
 
 

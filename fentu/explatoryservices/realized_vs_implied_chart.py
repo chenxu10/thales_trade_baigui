@@ -120,10 +120,16 @@ def present_butterfly_gate(ticker, returns, repository):
     it already has (see_change hands over `VolatilityFacade.daily_returns`) so
     the gate and the return-distribution chart sample the market exactly once,
     on the same bar. `repository` only supplies the implied index. Returns the
-    gate, or None when the implied index is missing.
+    gate, or None when the instrument has no comparable implied index (a
+    leveraged or undeclared ticker) or the index cannot be fetched.
+
     """
     instrument = ticker.upper()
     implied_ticker = implied_ticker_for(instrument)
+    if implied_ticker is None:
+        _report_skipped(instrument)
+        return None
+
     implied_points = _fetch_implied_points(repository, implied_ticker)
 
     view = build_gate_view(returns, implied_points)
@@ -134,6 +140,12 @@ def present_butterfly_gate(ticker, returns, repository):
     chart.plot(view)
     report_gate(instrument, implied_ticker, view.gate)
     return view.gate
+
+
+def _report_skipped(instrument):
+    """One terminal line instead of a meaningless all-red figure."""
+    print(f"{instrument}  butterfly gate skipped — no implied index prices this "
+          f"instrument's own underlying (leveraged or undeclared ticker)")
 
 
 def _fetch_implied_points(repository, implied_ticker):

@@ -8,7 +8,7 @@
 
 - **Realized-volatility analysis** — daily/weekly/monthly/yearly return distributions, QQ plots, histograms, and power-law tail fits via `see_change.py`.
 - **VIX subplot** — full `^VIX` history (1990→today) rendered as a separate subplot in `see_change`, plus a current-value annotation: today's 9:30 ET open if the market has opened, otherwise the last trading day's close. Network-failure-safe.
-- **Butterfly timing gate** — `see_change daily QQQ` also renders "Is 10-day realized at or below implied?":(`realized_vs_implied.py` for the math and verdict, `realized_vs_implied_chart.py` for the figure).
+- **Butterfly timing gate** — `see_change daily QQQ` also renders "Is 10-day realized at or below implied?":(`realized_vs_implied.py` for the math and verdict, `realized_vs_implied_chart.py` for the figure). The gate only runs where an implied index is explicitly declared for the underlying (QQQ→^VXN, SPY→^VIX); leveraged funds such as TQQQ are skipped, because a 3x fund's realized volatility can never be compared with a 1x implied index.
 - **Portfolio signal monitor** — `see_change daily portfolio` shows a fixed 2x2 panel (TQQQ / USO / IAU / BRKB) of percentage changes with Taleb's *Fooled by Randomness* p.166 filter: moves inside the usual daily change (MAD) are grayed out as noise, only large moves are highlighted, and significance is non-linear (a 2x-usual move = a 4x event).
 - **CANSLIM pharma/biotech stock filter** — screens the US-listed pharma & biotech universe (434 tickers from the yfinance screener) on criterion C (quarterly EPS YoY ≥ 20%) and exports a styled .ods report: PASS green, FAIL red, FILTERED yellow (`uv run python -m fentu.canslim.pharma_bio_screen`).
 

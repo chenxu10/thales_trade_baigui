@@ -22,7 +22,9 @@ def print_usage():
     print("Example: see_change monthly SPY 2026-03-01 2026-06-01")
     print("Example: see_change daily portfolio")
     print("Note: daily also answers \"is 10-day realized at or below implied?\"")
-    print("      (the butterfly timing gate) for the ticker's implied index.")
+    print("      (the butterfly timing gate) where an implied index is declared")
+    print("      for the ticker (QQQ -> ^VXN, SPY -> ^VIX).")
+    print("      Leveraged funds are skipped.")
 
 
 def parse_arguments(argv):

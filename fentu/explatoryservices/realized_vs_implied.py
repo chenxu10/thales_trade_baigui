@@ -5,10 +5,14 @@ A butterfly is only worth launching when the volatility the market is charging
 (implied) is at least as large as the volatility that has actually been
 realizing over the last 10 trading days. 
 
-The implied leg is read from the index's ~30-day implied volatility
-(^VXN for QQQ, ^VIX as the fallback) close.
+The implied leg is read from the index's ~30-day implied volatility. The
+realized leg is computed from the ticker's own close prices.
 
-The realized leg is computed from QQQ's own close prices 
+The two legs are only comparable when they price the SAME underlying. That is
+why the implied proxy is an explicit declaration, never a fallback: a 3x fund
+(TQQQ) realizes roughly three times the index volatility that ^VIX/^VXN quote,
+so pairing it with a 1x implied index is a unit mismatch that can only ever
+read "realized too hot". Tickers with no declared proxy get no gate.
 """
 
 from dataclasses import dataclass
@@ -22,9 +26,13 @@ TRADING_DAYS_PER_YEAR = 252
 
 # Yahoo quotes VIX/VXN in vol points (18.0), not decimals (0.18).
 VOL_POINTS_TO_DECIMAL = 0.01
-DEFAULT_IMPLIED_TICKER = "^VIX"
-# ^VXN is the Nasdaq-100 implied-vol index, the one that prices QQQ options.
-IMPLIED_TICKER_BY_UNDERLYING = {"QQQ": "^VXN"}
+# Underlying -> the implied-vol index that prices ITS options. An entry is a
+# promise that both legs describe the same underlying; anything absent gets no
+# gate rather than a guessed 1x proxy.
+IMPLIED_TICKER_BY_UNDERLYING = {
+    "QQQ": "^VXN",  # Nasdaq-100 implied vol, the one that prices QQQ options
+    "SPY": "^VIX",  # S&P-500 implied vol; SPY tracks that index
+}
 
 
 def gate_question(window=REALIZED_WINDOW):
@@ -35,10 +43,12 @@ def gate_question(window=REALIZED_WINDOW):
 def implied_ticker_for(ticker):
     """Which index's implied volatility stands in for `ticker`'s own options.
 
-    QQQ gets ^VXN. Anything else gets ^VIX, which is the honest fallback for
-    broad-market names but a coarse proxy for single stocks.
+    Returns None when no comparable index is declared. There is deliberately no
+    catch-all: `^VIX` prices S&P-500 options, so quoting it against IBM's or a
+    3x fund's realized volatility would be a unit mismatch dressed up as an
+    answer. A missing proxy is reported, not guessed.
     """
-    return IMPLIED_TICKER_BY_UNDERLYING.get(ticker.upper(), DEFAULT_IMPLIED_TICKER)
+    return IMPLIED_TICKER_BY_UNDERLYING.get(ticker.upper())
 
 
 def align_returns_with_implied(returns, implied_points):
