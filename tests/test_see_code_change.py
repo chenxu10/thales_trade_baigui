@@ -88,6 +88,121 @@ def test_period_totals_daily_passes_through_unchanged(january_daily):
 
 
 # ---------------------------------------------------------------------------
+# Localizing a day's change to one file and one function
+# ---------------------------------------------------------------------------
+
+def test_parse_numstat_rows_keeps_commit_identity_and_paths():
+    rows = scc.parse_numstat_rows(NUMSTAT)
+    assert [(h, d, len(f)) for h, d, f in rows] == [
+        ("abc123", "2026-01-01", 2),
+        ("abc124", "2026-01-01", 1),
+        ("abc125", "2026-01-03", 2),
+    ]
+    assert rows[0][2] == [("a.py", 10, 2), ("b.bin", 0, 0)]
+    assert rows[2][2] == [("a.py", 0, 8), ("{old => new}/c.py", 3, 1)]
+
+
+def test_rename_sides_splits_only_rename_paths():
+    assert scc._rename_sides("a.py") == ("a.py", "a.py")
+    assert scc._rename_sides("{old => new}/c.py") == ("old/c.py", "new/c.py")
+
+
+def test_day_file_churn_aggregates_by_new_path_and_date():
+    rows = [
+        ("h1", "2026-01-05", [("a.py", 5, 1)]),
+        ("h2", "2026-01-05", [("a.py", 2, 0), ("{old => new}/c.py", 0, 3)]),
+        ("h3", "2026-01-06", [("a.py", 100, 100)]),
+    ]
+    assert scc.day_file_churn(rows, "2026-01-05") == {
+        "a.py": (7, 1), "new/c.py": (0, 3)}
+
+
+def test_hot_file_prefers_python_and_follows_side():
+    churn = {"data.csv": (0, 500), "code.py": (10, 200), "more.py": (50, 20)}
+    assert scc.hot_file(churn, "negative") == "code.py"
+    assert scc.hot_file(churn, "positive") == "more.py"
+    assert scc.hot_file({"data.csv": (0, 500)}, "negative") == "data.csv"
+
+
+def test_hot_file_falls_back_to_matching_non_python_file():
+    # no Python file lost lines, but a data file did: the data file is the
+    # honest concentration point (its function column will show '-').
+    churn = {"data.csv": (0, 500), "lib.py": (100, 0)}
+    assert scc.hot_file(churn, "negative") == "data.csv"
+
+
+DIFF_TEXT = """diff --git a/fentu/a.py b/fentu/a.py
+index 000..111 100644
+--- a/fentu/a.py
++++ b/fentu/a.py
+@@ -5,0 +6,3 @@
++    new a
++    new b
++    new c
+@@ -9,2 +12,1 @@
+-old one
+-old two
++new one
+"""
+
+
+def test_changed_lines_in_diff_pins_added_and_removed_lines():
+    assert sorted(set(scc.changed_lines_in_diff(DIFF_TEXT))) == [6, 7, 8, 12]
+
+
+SRC = "def outer():\n    def inner():\n        return 1\n    return 2\n"
+
+
+def test_functions_in_source_parses_nested_functions():
+    funcs = scc.functions_in_source(SRC)
+    assert ("outer", 1, 4) in funcs
+    assert ("inner", 2, 3) in funcs
+
+
+def test_functions_in_source_of_non_python_returns_empty():
+    assert scc.functions_in_source("a,b,c\n1,2,3\n") == []
+
+
+def test_function_with_most_changes_prefers_the_innermost_function():
+    funcs = scc.functions_in_source(SRC)
+    assert scc.function_with_most_changes([3], funcs) == ("inner", 1)
+    assert scc.function_with_most_changes([1], funcs) == ("outer", 1)
+    assert scc.function_with_most_changes([10], funcs) is None
+
+
+def test_day_change_locus_reports_file_and_function(facade):
+    facade._repository.numstat_rows.return_value = [
+        ("abc", "2026-01-05", [("fentu/a.py", 4, 0)])]
+    facade._repository.source_at.return_value = SRC
+    facade._repository.diff_unified_zero.return_value = (
+        "--- a/fentu/a.py\n+++ b/fentu/a.py\n@@ -1,0 +2,2 @@\n"
+        "+    x = 1\n+    return x\n")
+    locus = facade.day_change_locus(pd.Timestamp("2026-01-05"), "positive")
+    assert locus == ("fentu/a.py", 4, 0, ("inner", 2))
+
+
+def test_day_change_locus_uses_parent_source_for_deleted_file(facade):
+    facade._repository.numstat_rows.return_value = [
+        ("abc", "2026-01-05", [("fentu/a.py", 0, 4)])]
+    facade._repository.source_at.side_effect = [None, SRC]
+    locus = facade.day_change_locus(pd.Timestamp("2026-01-05"), "negative")
+    assert locus == ("fentu/a.py", 0, 4, ("outer", 4))
+
+
+def test_day_change_locus_returns_none_for_empty_day(facade):
+    facade._repository.numstat_rows.return_value = []
+    assert facade.day_change_locus(pd.Timestamp("2026-01-05"), "negative") is None
+
+
+def test_extreme_day_rows_show_localized_cells():
+    facade = _ready_facade()
+    facade.day_change_locus.return_value = ("fentu/a.py", 4, 0, ("inner", 2))
+    rows = scc._extreme_day_rows(facade, "negative", k=2)
+    assert rows[0][2] == "fentu/a.py (+4)"
+    assert rows[0][3] == "inner (2 lines)"
+
+
+# ---------------------------------------------------------------------------
 # Facade statistics and ranking functions (fake repository seam)
 # ---------------------------------------------------------------------------
 
@@ -223,6 +338,7 @@ def _ready_facade():
     daily = pd.Series([1.0, -2.0, 3.0],
                       index=pd.date_range("2026-01-01", periods=3))
     facade = MagicMock()
+    facade.root = "/repo"
     facade.repo_name = "repo"
     facade.return_periods = {"daily": daily, "weekly": daily,
                              "monthly": daily, "yearly": daily}
@@ -234,6 +350,7 @@ def _ready_facade():
         [-2.0], index=[pd.Timestamp("2026-01-02")])
     facade.find_positive_extreme_days.return_value = pd.Series(
         [3.0], index=[pd.Timestamp("2026-01-03")])
+    facade.day_change_locus.return_value = None
     return facade
 
 

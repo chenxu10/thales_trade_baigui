@@ -11,7 +11,9 @@ Same idea, so the same statistics and ranking functions:
 * Clauset–Shalizi–Newman (CSN) tail alphas of the left tail (deletion
   magnitudes) and the right tail (addition magnitudes),
 * ``find_negative_extreme_days`` / ``find_positive_extreme_days`` — the
-  worst/best LOC days, the analog of the QQQ extreme-return lists,
+  worst/best LOC days, the analog of the QQQ extreme-return lists; each day
+  is localized to the single file and single function where its change
+  concentrated (daily table),
 * non-overlapping calendar periods (daily / weekly / monthly / yearly), the
   same discipline as ``volcalculator.PERIOD_RESAMPLE_RULE``.
 
@@ -35,6 +37,7 @@ CLI
 Figure -> ``figures/see_code_change_<period>.png`` (matplotlib Agg backend).
 """
 import argparse
+import ast
 import os
 import subprocess
 import sys
@@ -63,27 +66,60 @@ ROLLING_WINDOW = 21  # trading-month analog for the rolling churn-vol overlay
 # Git history -> daily net-LOC series (pure parsing, subprocess seam below)
 # ---------------------------------------------------------------------------
 
-def parse_numstat(text):
-    """Parse `git log --numstat` output into [(date, added, deleted)] rows.
+def parse_numstat_rows(text):
+    """Parse `git log --numstat` into [(hash, date, [(path, added, deleted), ...])].
 
-    Each commit's rows follow its ``COMMIT <hash> <date>`` header line. Binary
-    files report ``-`` for both counts and are read as zero; rename paths
-    count only their changed lines, so the first two tab-separated fields are
-    all that matters.
+    Keeps the commit identity and file paths that the flat view drops, so a
+    day's net-LOC change can be localized to the file (and function) where it
+    concentrated. Binary files report ``-`` for both counts and are read as
+    zero; rename paths appear as ``{old => new}`` and count only their
+    changed lines.
     """
-    records = []
-    date = None
+    rows = []
+    commit_hash = None
+    commit_date = None
+    files = []
     for line in text.splitlines():
         if line.startswith("COMMIT "):
-            date = line.split()[2]
+            if commit_hash is not None:
+                rows.append((commit_hash, commit_date, files))
+            commit_hash = line.split()[1]
+            commit_date = line.split()[2]
+            files = []
             continue
-        if date is None or not line.strip():
+        if commit_hash is None or not line.strip():
             continue
         fields = line.split("\t")
-        if len(fields) < 2:
+        if len(fields) < 3:
             continue
-        records.append((date, _int_or_zero(fields[0]), _int_or_zero(fields[1])))
-    return records
+        files.append((fields[2], _int_or_zero(fields[0]), _int_or_zero(fields[1])))
+    if commit_hash is not None:
+        rows.append((commit_hash, commit_date, files))
+    return rows
+
+
+def parse_numstat(text):
+    """Flat [(date, added, deleted)] per changed file — the daily-net building
+    block. Commit identity lives in ``parse_numstat_rows``."""
+    return [(date, added, deleted)
+            for _, date, files in parse_numstat_rows(text)
+            for _, added, deleted in files]
+
+
+def _rename_sides(path):
+    """Split a ``{old => new}`` numstat path into (old, new); plain paths
+    return (path, path). The braces enclose only the divergent segment, so
+    the shared suffix after the closing brace belongs to both sides."""
+    if " => " not in path:
+        return path, path
+    left, right = path.split(" => ", 1)
+    open_brace = left.rfind("{")
+    old_seg = left[:open_brace] + left[open_brace + 1:] if open_brace >= 0 else left
+    close_brace = right.find("}")
+    if close_brace < 0:
+        return old_seg, right
+    suffix = right[close_brace + 1:]
+    return old_seg + suffix, right[:close_brace] + suffix
 
 
 def _int_or_zero(token):
@@ -123,16 +159,140 @@ class GitHistoryRepository:
     """The only object that touches git — the subprocess analog of the
     ReturnsRepository network seam in the QQQ pipeline."""
 
-    def numstat_log(self, root):
-        command = ["git", "-C", root, "log", "--numstat",
-                   "--format=COMMIT %H %ad", "--date=short"]
+    def _git(self, root, *args):
+        """Run git in `root`; returns (returncode, stdout, stderr) as text."""
+        command = ["git", "-C", root, *args]
         completed = subprocess.run(command, capture_output=True, text=True)
-        if completed.returncode != 0:
-            raise RuntimeError(f"git log failed: {completed.stderr.strip()}")
-        return completed.stdout
+        return completed.returncode, completed.stdout, completed.stderr
+
+    def numstat_log(self, root):
+        code, out, err = self._git(root, "log", "--numstat",
+                                   "--format=COMMIT %H %ad", "--date=short")
+        if code != 0:
+            raise RuntimeError(f"git log failed: {err.strip()}")
+        return out
+
+    def numstat_rows(self, root):
+        return parse_numstat_rows(self.numstat_log(root))
+
+    def diff_unified_zero(self, root, commit, path):
+        """Unified-0 diff of one commit for one file (empty string on failure)."""
+        code, out, _ = self._git(root, "show", "--format=", "--unified=0",
+                                 commit, "--", path)
+        return out if code == 0 else ""
+
+    def source_at(self, root, commit, path):
+        """File content at a commit (None when the path is absent there)."""
+        code, out, _ = self._git(root, "show", f"{commit}:{path}")
+        return out if code == 0 else None
 
     def daily_net(self, root):
         return build_daily_net(parse_numstat(self.numstat_log(root)))
+
+
+# ---------------------------------------------------------------------------
+# Localizing a day's change to one file and one function (pure parts)
+# ---------------------------------------------------------------------------
+
+def day_file_churn(rows, date):
+    """Per-file (added, deleted) for one calendar date, keyed by the new-side
+    path of each rename."""
+    churn = {}
+    for _, commit_date, files in rows:
+        if commit_date != date:
+            continue
+        for path, added, deleted in files:
+            _, new_path = _rename_sides(path)
+            previous = churn.get(new_path, (0, 0))
+            churn[new_path] = (previous[0] + added, previous[1] + deleted)
+    return churn
+
+
+def hot_file(churn, side):
+    """The single file where the day's change concentrated.
+
+    Preference order, always taking the largest |net| in the side's
+    direction: (1) Python files whose net matches the side — the ones with
+    functions, (2) any file whose net matches the side, (3) any file."""
+    sign = -1 if side == "negative" else 1
+    net = lambda p: sign * (churn[p][0] - churn[p][1])
+    matches = lambda p: net(p) > 0
+    python = [p for p in churn if p.endswith(".py")]
+    matching_python = [p for p in python if matches(p)]
+    matching = [p for p in churn if matches(p)]
+    pool = matching_python or matching or python or list(churn)
+    return max(pool, key=net)
+
+
+def _diff_line_kind(line):
+    """'context' / 'removed' / 'added' for a unified-diff body line; None for
+    file headers and other metadata."""
+    if line.startswith(" "):
+        return "context"
+    if line.startswith("-") and not line.startswith("---"):
+        return "removed"
+    if line.startswith("+") and not line.startswith("+++"):
+        return "added"
+    return None
+
+
+def changed_lines_in_diff(diff_text):
+    """New-file line numbers touched by a unified-0 diff.
+
+    Added lines land exactly; removed lines are pinned to the new-file
+    position where the deletion occurred (the line the change borders).
+    """
+    changed = []
+    new_lineno = None
+    for line in diff_text.splitlines():
+        if line.startswith("@@"):
+            new_lineno = _hunk_new_start(line)
+            continue
+        if new_lineno is None:
+            continue
+        kind = _diff_line_kind(line)
+        if kind == "context":
+            new_lineno += 1
+        elif kind == "removed":
+            changed.append(new_lineno)
+        elif kind == "added":
+            changed.append(new_lineno)
+            new_lineno += 1
+    return changed
+
+
+def _hunk_new_start(header):
+    """New-file start line from an ``@@ -a,b +c,d @@`` hunk header."""
+    try:
+        return int(header.split("+")[1].split(",")[0].split()[0])
+    except (IndexError, ValueError):
+        return None
+
+
+def functions_in_source(src):
+    """[(name, start_lineno, end_lineno)] for every def/async def, nested
+    ones included, from Python source text ([] for non-Python source)."""
+    try:
+        tree = ast.parse(src)
+    except SyntaxError:
+        return []
+    return [(node.name, node.lineno, node.end_lineno)
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
+
+
+def function_with_most_changes(changed_lines, funcs):
+    """The function covering the most changed lines; ties go to the most
+    specific (innermost) one. Returns (name, count) or None."""
+    ranked = []
+    for name, start, end in funcs:
+        count = sum(1 for ln in changed_lines if start <= ln <= end)
+        if count:
+            ranked.append((count, -(end - start + 1), name))
+    if not ranked:
+        return None
+    count, _, name = max(ranked)
+    return name, count
 
 
 # ---------------------------------------------------------------------------
@@ -152,6 +312,12 @@ class CodeChangeFacade:
         self._repository = repository or GitHistoryRepository()
         self._period_cache = {}
         self._windowed_cache = None
+        self._rows_cache = None
+
+    def _rows(self):
+        if self._rows_cache is None:
+            self._rows_cache = self._repository.numstat_rows(self.root)
+        return self._rows_cache
 
     @property
     def repo_name(self):
@@ -246,6 +412,67 @@ class CodeChangeFacade:
     def find_positive_extreme_days(self, period="daily", k=None, threshold=None):
         """Best days: the biggest net additions, most extreme first."""
         return self._find_extreme_days(period, k, threshold, side="positive")
+
+    # --- localizing a day's change to one file and one function -------------
+
+    def day_change_locus(self, date, side):
+        """Where a day's net-LOC change concentrated.
+
+        Returns (file, added, deleted, function) for the single file (and
+        single function) carrying the day's extreme — or None when the day
+        has no file rows. ``function`` is None when the file is not Python or
+        the change has no enclosing function.
+        """
+        iso = pd.Timestamp(date).date().isoformat()
+        churn = day_file_churn(self._rows(), iso)
+        if not churn:
+            return None
+        file = hot_file(churn, side)
+        added, deleted = churn[file]
+        return file, added, deleted, self._function_in_file_on_day(file, iso)
+
+    def _function_in_file_on_day(self, file, iso):
+        """The function covering the most changed lines across the day's
+        commits to `file`."""
+        counts = {}
+        for commit_hash, commit_date, files in self._rows():
+            if commit_date != iso:
+                continue
+            for path, _, _ in files:
+                old_path, new_path = _rename_sides(path)
+                if new_path != file:
+                    continue
+                winner = self._commit_function_changes(commit_hash, old_path, new_path)
+                if winner:
+                    name, count = winner
+                    counts[name] = counts.get(name, 0) + count
+        if not counts:
+            return None
+        name = max(counts, key=counts.get)
+        return name, counts[name]
+
+    def _commit_function_changes(self, commit_hash, old_path, new_path):
+        """The function covering the most changed lines in one commit to a
+        file, mapped against the file's content at that commit — or its
+        parent's, when the commit deletes the file. Returns (name, count)
+        or None."""
+        source = self._repository.source_at(self.root, commit_hash, new_path)
+        from_parent = source is None
+        if from_parent:
+            source = self._repository.source_at(
+                self.root, commit_hash + "^", old_path)
+        if source is None:
+            return None
+        funcs = functions_in_source(source)
+        if not funcs:
+            return None
+        if from_parent:
+            changed = list(range(1, source.count("\n") + 2))
+        else:
+            diff = self._repository.diff_unified_zero(
+                self.root, commit_hash, new_path)
+            changed = changed_lines_in_diff(diff)
+        return function_with_most_changes(changed, funcs)
 
     # --- visualization -----------------------------------------------------
 
@@ -376,6 +603,11 @@ def top_longest(records, top_k):
     return sorted(records, key=lambda r: r.line_count, reverse=True)[:top_k]
 
 
+def _table_rule(header):
+    """The dashed rule beneath a table header, indented like the rows."""
+    return "  " + "-" * (len(header) - 2)
+
+
 def print_ranking_table(records, top_k):
     """Console table of the top-k longest functions: line count, number of
     functions at that length, name, and location (file:lineno)."""
@@ -387,14 +619,13 @@ def print_ranking_table(records, top_k):
     loc_w = max(8, max(len(f"{r.file}:{r.lineno}") for r in ranked))
     header = (f"  {'LINE_COUNT':>10} | {'NUM_AT_LEN':>10} | "
               f"{'NAME':<{name_w}} | {'LOCATION':<{loc_w}}")
-    rule = "  " + "-" * (len(header) - 2)
     print(header)
-    print(rule)
+    print(_table_rule(header))
     for r in ranked:
         n_at = sum(1 for x in records if x.line_count == r.line_count)
         print(f"  {r.line_count:>10} | {n_at:>10} | "
               f"{r.name:<{name_w}} | {r.file}:{r.lineno}")
-    print(rule)
+    print(_table_rule(header))
 
 
 def print_rankings_section(title, records, top_k):
@@ -459,12 +690,58 @@ def print_tail_alphas(fits):
 
 
 def print_extreme_days(facade, period, k=10):
+    if period == "daily":
+        _print_extreme_day_table(facade, side="negative", k=k)
+        _print_extreme_day_table(facade, side="positive", k=k)
+        return
     print(f"  Worst {k} {period} periods (biggest net deletions):")
     for date, value in facade.find_negative_extreme_days(period, k=k).items():
         print(f"    {pd.Timestamp(date).date()}  {value:+.0f}")
     print(f"  Best {k} {period} periods (biggest net additions):")
     for date, value in facade.find_positive_extreme_days(period, k=k).items():
         print(f"    {pd.Timestamp(date).date()}  {value:+.0f}")
+
+
+def _extreme_day_rows(facade, side, k):
+    """[(date, net, file_cell, function_cell)] for one table, file and
+    function localized per day."""
+    finder = (facade.find_negative_extreme_days if side == "negative"
+              else facade.find_positive_extreme_days)
+    rows = []
+    for date, value in finder("daily", k=k).items():
+        file_cell, function_cell = _locus_cells(facade.day_change_locus(date, side))
+        rows.append((pd.Timestamp(date).date(), value, file_cell, function_cell))
+    return rows
+
+
+def _locus_cells(locus):
+    """(file, function) table cells for a day's change locus; '-' when there
+    is no locus or the change sits outside any Python function."""
+    if locus is None:
+        return "-", "-"
+    file, added, deleted, function = locus
+    file_cell = f"{file} ({added - deleted:+d})"
+    function_cell = f"{function[0]} ({function[1]} lines)" if function else "-"
+    return file_cell, function_cell
+
+
+def _print_extreme_day_table(facade, side, k):
+    label = "Worst" if side == "negative" else "Best"
+    what = "net deletions" if side == "negative" else "net additions"
+    rows = _extreme_day_rows(facade, side, k)
+    file_w = max(12, max(len(r[2]) for r in rows))
+    func_w = max(12, max(len(r[3]) for r in rows))
+    header = (f"  {'DATE':>12} | {'NET':>7} | {'FILE (day Δ)':<{file_w}} | "
+              f"{'FUNCTION (changed lines)':<{func_w}}")
+    print(f"  {label} {k} daily periods (biggest {what}):")
+    print(header)
+    print(_table_rule(header))
+    for date, value, file_cell, function_cell in rows:
+        print(f"  {date}  | {value:+7.0f} | {file_cell:<{file_w}} | "
+              f"{function_cell:<{func_w}}")
+    print(_table_rule(header))
+    print("  (file Δ = that file's net change that day; '-' = the day's change")
+    print("   did not sit inside a Python function, e.g. a data/asset file)")
 
 
 def print_report(facade, period, records, top_k=10):
@@ -512,31 +789,52 @@ def parse_arguments(argv):
     return parser.parse_args(argv)
 
 
-def main(argv=None):
-    args = parse_arguments(argv if argv is not None else sys.argv[1:])
+def _validated_timeframe(args):
+    """The lowercased, vocabulary-checked timeframe; None when main must
+    exit 1 — the usage or unknown-timeframe text has already been printed."""
     if args.timeframe is None:
         print_usage()
-        return 1
+        return None
     timeframe = args.timeframe.lower()
     if timeframe not in TIMEFRAMES:
         print(f"Unknown timeframe: {timeframe}")
         print(f"Valid options: {TIMEFRAME_MENU}")
+        return None
+    return timeframe
+
+
+def _facade_from_args(args):
+    """The CodeChangeFacade the parsed arguments describe (root defaults to
+    the working directory)."""
+    root = args.root or os.getcwd()
+    return CodeChangeFacade(root=root, start_date=args.start_date,
+                            end_date=args.end_date,
+                            commit_days_only=args.commit_days_only)
+
+
+def _plot_figure(facade, timeframe, plot_path):
+    """Save the figure next to the analysis, never letting plotting block the
+    console report."""
+    out = plot_path or os.path.join(
+        facade.root, "figures", f"see_code_change_{timeframe}.png")
+    try:
+        facade.visualize(timeframe, out_path=out)
+    except Exception as exc:  # plotting must never block the report
+        print(f"\n(plot skipped: {exc})")
+
+
+def main(argv=None):
+    args = parse_arguments(argv if argv is not None else sys.argv[1:])
+    timeframe = _validated_timeframe(args)
+    if timeframe is None:
         return 1
 
-    root = args.root or os.getcwd()
-    facade = CodeChangeFacade(root=root, start_date=args.start_date,
-                              end_date=args.end_date,
-                              commit_days_only=args.commit_days_only)
-    records = extract_function_lengths(root, cache_path=None)
+    facade = _facade_from_args(args)
+    records = extract_function_lengths(facade.root, cache_path=None)
     print_report(facade, timeframe, records, top_k=args.top)
 
     if not args.no_plot:
-        out = args.plot_path or os.path.join(
-            root, "figures", f"see_code_change_{timeframe}.png")
-        try:
-            facade.visualize(timeframe, out_path=out)
-        except Exception as exc:  # plotting must never block the report
-            print(f"\n(plot skipped: {exc})")
+        _plot_figure(facade, timeframe, args.plot_path)
     return 0
 
 

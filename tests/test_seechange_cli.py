@@ -70,6 +70,7 @@ class TestTimeframeValidation:
         facade = MagicMock(name="VolatilityFacade")
         with patch.object(seechange, "VolatilityFacade", return_value=facade), \
              patch.object(seechange, "present_butterfly_gate"), \
+             patch.object(seechange, "report_std_mad_ratio"), \
              patch.object(seechange, "ReturnsRepository"):
             _main([timeframe, "qqq"])
 
@@ -90,6 +91,7 @@ class TestDateWindow:
     def test_dates_reach_the_facade(self, argv, expected):
         with patch.object(seechange, "VolatilityFacade") as facade, \
              patch.object(seechange, "present_butterfly_gate"), \
+             patch.object(seechange, "report_std_mad_ratio"), \
              patch.object(seechange, "ReturnsRepository"):
             _main(argv)
 

@@ -286,6 +286,7 @@ class TestSeeChangeWiring:
         with patch.object(seechange, "VolatilityFacade", return_value=facade), \
              patch.object(seechange, "ReturnsRepository"), \
              patch.object(seechange, "present_butterfly_gate", gate), \
+             patch.object(seechange, "report_std_mad_ratio"), \
              patch.object(sys, "argv", ["see_change"] + argv):
             seechange.main()
         return gate, facade

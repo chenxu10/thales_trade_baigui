@@ -2,6 +2,7 @@
 
 import sys
 from fentu.explatoryservices.realized_vs_implied_chart import present_butterfly_gate
+from fentu.explatoryservices.std_mad_ratio import report_std_mad_ratio
 from fentu.explatoryservices.volcalculator import (
     PERIOD_RESAMPLE_RULE,
     ReturnsRepository,
@@ -65,6 +66,7 @@ def main():
             returns=volatility.daily_returns,  # fetched once, shared with the QQ panel
             repository=ReturnsRepository(),  # implied index is unfiltered by design
         )
+        report_std_mad_ratio(ticker, volatility.daily_returns)
     volatility.visualize_percentage_change(timeframe)
 
 if __name__ == "__main__":
