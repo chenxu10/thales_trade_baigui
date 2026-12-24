@@ -6,9 +6,9 @@
 
 ## 目录
 
-### 第一部 Move —— 招式
+### 第一部 Move —— 招式与直觉
 
-可以直接上手的过滤器。每一篇一个动作，像 Beck 的 tidyings 一样小而具体。
+可以直接上手的过滤器。每一篇一个动作，像 Beck 的 tidyings 一样小而具体，结合场景。
 
 1. [过滤噪音，看见非线性变化](move/filter_noise_and_see_nonlinear_change.md) —— 用"日常波动"作分母，灰色是噪音，红绿才是信号
 
