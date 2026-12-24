@@ -86,6 +86,11 @@ def _pareto_density_loglog_params(alpha, x_min):
     return slope, intercept
 
 
+def _has_no_samples_above_x_min(samples, x_min):
+    """Check whether samples are all at or below the histogram minimum."""
+    return not np.any(np.asarray(samples) > x_min)
+
+
 def _loglog_fit_data(samples, x_min):
     """Histogram + CSN tail fit for the log-log plot (pure computation, no axes).
 
@@ -93,6 +98,20 @@ def _loglog_fit_data(samples, x_min):
     boolean mask marking bins at/above the fitted x_min, and the
     slope/intercept of the fitted Pareto density line.
     """
+    fit = csn.fit_power_law_continuous(samples)
+    if _has_no_samples_above_x_min(samples, x_min):
+        # Degenerate sample: log-space bins collapse to zero width, so there
+        # is no density to display and no tail to mark.
+        return {
+            'valid_centers': np.array([]),
+            'valid_density': np.array([]),
+            'fit': fit,
+            'tmask': np.zeros(0, dtype=bool),
+            'slope': None,
+            'intercept': None,
+            'alpha': fit['alpha'],
+        }
+
     bins = create_log_space_bins(x_min, samples)
     density, bin_centers, _ = compute_histogram_with_bins(
         samples, bins, method='manual_density'
@@ -101,8 +120,6 @@ def _loglog_fit_data(samples, x_min):
     mask = density > 0
     valid_centers = bin_centers[mask]
     valid_density = density[mask]
-
-    fit = csn.fit_power_law_continuous(samples)
 
     out = {
         'valid_centers': valid_centers,

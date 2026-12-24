@@ -196,10 +196,11 @@ class PortfolioMonitor:
 
     # --- presentation (pure render from the view-model) --------------------
 
-    def visualize(self, panels=None):
+    def visualize(self, panels=None, show=True):
         """Render the 2x2 signal panel. `panels` may be prebuilt (from
         ``prepare_panels``) so a caller that already fetched them for its own
-        report does not fetch a second time."""
+        report does not fetch a second time. Callers without a GUI (tests,
+        headless runs) pass ``show=False`` and keep the returned figure."""
         if panels is None:
             panels = self.prepare_panels()
         fig, axes = plt.subplots(2, 2, figsize=(13, 8))
@@ -215,7 +216,8 @@ class PortfolioMonitor:
         fig.legend(handles=legend_handles(), loc="lower center", ncol=4,
                    frameon=False, fontsize=9)
         fig.tight_layout(rect=[0, 0.04, 1, 0.93])
-        plt.show()
+        if show:
+            plt.show()
         return fig
 
 

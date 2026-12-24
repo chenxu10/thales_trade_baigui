@@ -259,7 +259,7 @@ class TestExpressiveAxes:
         assert ax.get_ylabel() == "% change per year"
 
     def test_figure_legend_states_the_intention(self, fake_repository):
-        fig = PortfolioMonitor(repository=fake_repository).visualize()
+        fig = PortfolioMonitor(repository=fake_repository).visualize(show=False)
         plt.close(fig)
         assert len(fig.legends) == 1
         labels = [t.get_text() for t in fig.legends[0].get_texts()]
@@ -297,7 +297,7 @@ class TestExpressiveAxes:
 class TestVisualize:
     def test_builds_a_two_by_two_figure_without_network(self, fake_repository):
         monitor = PortfolioMonitor(repository=fake_repository)
-        fig = monitor.visualize()
+        fig = monitor.visualize(show=False)
         assert len(fig.axes) == 4
         titles = [ax.get_title() for ax in fig.axes]
         assert [t.split("  ")[0] for t in titles] == ["TQQQ", "USO", "IAU", "BRKB"]
@@ -343,7 +343,7 @@ class TestUnavailableHolding:
     def test_visualize_renders_placeholder_without_crashing(
             self, fake_repository):
         repo = FlakyRepository(fake_repository._prices, fail_on="TQQQ")
-        fig = PortfolioMonitor(repository=repo).visualize()
+        fig = PortfolioMonitor(repository=repo).visualize(show=False)
         assert len(fig.axes) == 4
         assert any("unavailable" in t.get_text() for t in fig.axes[0].texts)
 
