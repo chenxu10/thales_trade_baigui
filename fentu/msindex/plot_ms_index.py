@@ -1,3 +1,7 @@
+'''
+uv run python -m fentu.msindex.plot_ms_index
+'''
+
 import argparse
 from pathlib import Path
 from typing import List, Optional, Sequence

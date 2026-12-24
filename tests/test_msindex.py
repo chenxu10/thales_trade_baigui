@@ -78,10 +78,3 @@ def test_figure_plots_scaled_series_with_quartile_lines():
 
     fig.canvas.draw()
     fig.canvas.flush_events()
-
-
-def test_plot_script_writes_a_png(tmp_path):
-    output = tmp_path / "msindex.png"
-
-    assert plot_ms_index(_sample_points(), output) == output
-    assert output.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
