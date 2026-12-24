@@ -55,15 +55,14 @@ def load_ms_index(workbook_path: Path = WORKBOOK_PATH) -> List[MSIndexPoint]:
         scaled_col = headers.index("Scaled MS Index")
         points = []
         for row in rows:
-            if row[date_col] is None:
-                continue
-            points.append(
-                MSIndexPoint(
-                    date.fromisoformat(str(row[date_col])[:10]),
-                    float(row[raw_col]),
-                    float(row[scaled_col]),
+            if row[date_col] is not None:
+                points.append(
+                    MSIndexPoint(
+                        date.fromisoformat(str(row[date_col])[:10]),
+                        float(row[raw_col]),
+                        float(row[scaled_col]),
+                    )
                 )
-            )
         return points
     finally:
         workbook.close()
