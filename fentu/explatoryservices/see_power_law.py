@@ -5,12 +5,7 @@ with power law fitting.
 It helps you to see whether underlying data set has a power law potential.
 The tail exponent alpha is estimated with the continuous
 Clauset-Shalizi-Newman (2009) procedure (MLE + KS-selected x_min, see
-fentu.explatoryservices.csn_powerlaw) — NOT by OLS on the log-binned
-histogram, which CSN 2009 show is biased by whole units of alpha. The
-histogram is drawn for display only; the fitted line is the Pareto density
-p(x) = (alpha-1)/x_min * (x/x_min)^(-alpha) for x >= x_min.
-
-Author: Xu.Shen<xs286@cornell.edu>
+fentu.explatoryservices.csn_powerlaw)
 """
 
 import numpy as np
