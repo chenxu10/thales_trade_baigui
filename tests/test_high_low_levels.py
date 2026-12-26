@@ -13,6 +13,7 @@ import pytest
 
 from fentu.explatoryservices.high_low_levels import (
     _report_from_open_high_low_close,
+    _window_line,
     levels_view,
     main,
     stop_zone,
@@ -161,6 +162,27 @@ class TestLevelsView:
         assert merged["date"] == date(2026, 6, 3)
         assert merged["stop_side"] == "buy"
         assert merged["stop_zone"] == pytest.approx((90.0, 90.9))
+
+    def test_equal_prices_on_different_dates_remain_separate_levels(self):
+        history = _open_high_low_close(
+            [
+                ("2026-03-04", 90.0, 80.0, 85.0),
+                ("2026-06-03", 90.0, 85.0, 88.0),
+                ("2026-07-20", 80.0, 72.0, 73.0),
+                ("2026-07-21", 86.0, 76.0, 77.0),
+            ]
+        )
+
+        highs = [
+            entry
+            for entry in levels_view(history, instrument="TQQQ", today=self.TODAY)
+            if entry["kind"] == "high"
+        ]
+
+        assert [(entry["label"], entry["date"]) for entry in highs] == [
+            ("2mo high", date(2026, 6, 3)),
+            ("6mo resistance", date(2026, 3, 4)),
+        ]
 
 
 class TestPlotHighLowLevels:
@@ -334,14 +356,14 @@ class TestLevelsReport:
         assert report == (
             "USO @ 77.00\n"
             "past 2mo (since 2026-05-22): "
-            "high 88.00 (2026-05-25, +14.3% above) | "
-            "low 70.00 (2026-06-05, -9.1% below)\n"
+            "high 88.00 (2026-05-25, +14.3% from close) | "
+            "low 70.00 (2026-06-05, -9.1% from close)\n"
             "since 2026-02-28 (war start): "
-            "high 90.00 (2026-03-04, +16.9% above) | "
-            "low 66.00 (2026-04-08, -14.3% below)\n"
+            "high 90.00 (2026-03-04, +16.9% from close) | "
+            "low 66.00 (2026-04-08, -14.3% from close)\n"
             "past 6mo (since 2026-01-22): "
-            "high 90.00 (2026-03-04, +16.9% above) | "
-            "low 66.00 (2026-04-08, -14.3% below)"
+            "high 90.00 (2026-03-04, +16.9% from close) | "
+            "low 66.00 (2026-04-08, -14.3% from close)"
         )
 
     def test_extensible_to_any_instrument(self):
@@ -352,7 +374,7 @@ class TestLevelsReport:
         )
 
         assert report.splitlines()[0] == "BNO @ 77.00"
-        assert "high 88.00 (2026-05-25, +14.3% above)" in report
+        assert "high 88.00 (2026-05-25, +14.3% from close)" in report
 
     def test_non_uso_ticker_reports_6mo_window_not_war(self):
         # BNO gets the 2mo + 6mo windows; the war-specific line is absent.
@@ -363,9 +385,26 @@ class TestLevelsReport:
         assert "since 2026-01-22" in report
         assert "war start" not in report
         # 6mo window catches the 03-04 high and 04-08 low; last close 77.00
-        # -> +16.9% above / -14.3% below.
-        assert "high 90.00 (2026-03-04, +16.9% above)" in report
-        assert "low 66.00 (2026-04-08, -14.3% below)" in report
+        # -> +16.9% / -14.3% relative to the last close.
+        assert "high 90.00 (2026-03-04, +16.9% from close)" in report
+        assert "low 66.00 (2026-04-08, -14.3% from close)" in report
+
+    def test_distance_wording_is_unambiguous_when_level_is_past_close(self):
+        line = _window_line(
+            "test window",
+            {
+                "high": 95.0,
+                "high_date": date(2026, 6, 3),
+                "low": 105.0,
+                "low_date": date(2026, 6, 4),
+            },
+            last=100.0,
+        )
+
+        assert line == (
+            "test window: high 95.00 (2026-06-03, -5.0% from close) | "
+            "low 105.00 (2026-06-04, +5.0% from close)"
+        )
 
     def test_unavailable_on_none_history(self):
         assert (

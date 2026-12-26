@@ -4,14 +4,9 @@ Paul Tudor Jones on moving volume:
 
     "Tullis taught me about moving volume. When you are trading size, you
     have to get out when the market lets you out, not when you want to get
-    out. He taught me that if you want to move a large position, you don't
-    wait until the market is in new high or low ground because very little
+    out. He taught me that if you want to move a large position, you **don't
+    wait** until the market is in new high or low ground because very little
     volume may trade there if it is a turning point."
-
-    "One thing I learned as a floor trader was that if, for example, the old
-    high was at 56.80, there are probably going to be a lot of buy stops at
-    56.85. ... I will always liquidate half my position below new highs or
-    lows and the remaining half beyond that point."
 
     "By watching Eli, I learned that even though markets look their very best
     when they are setting new highs, that is often the best time to sell."
@@ -19,9 +14,8 @@ Paul Tudor Jones on moving volume:
 Built for USO (oil, the war instrument), but `instrument` is any yfinance
 ticker — the same levels logic applies to BNO, CL=F, GLD, SPY, BRK-B, TQQQ, ...
 
-CLI
 ---
-* ``uv run python -m fentu.explatoryservices.high_low_levels [TICKER] --plot``
+* uv run python -m fentu.explatoryservices.high_low_levels [TICKER] --plot
 """
 
 from __future__ import annotations
@@ -87,6 +81,11 @@ def _windows(today, instrument):
     return windows
 
 
+def _window_results(open_high_low_close, instrument, today):
+    for short, label, start in _windows(today, instrument):
+        yield short, label, window_high_low(open_high_low_close, start, today)
+
+
 def levels_view(open_high_low_close, instrument=DEFAULT_INSTRUMENT, today=None):
     """View-model for the chart: one entry per DISTINCT old high/low.
 
@@ -104,8 +103,7 @@ def levels_view(open_high_low_close, instrument=DEFAULT_INSTRUMENT, today=None):
     """
     today = today if today is not None else date.today()
     entries = []
-    for short, _label, start in _windows(today, instrument):
-        stats = window_high_low(open_high_low_close, start, today)
+    for short, _label, stats in _window_results(open_high_low_close, instrument, today):
         if stats is not None:
             entries.append(_level_entry(short, "high", stats))
             entries.append(_level_entry(short, "low", stats))
@@ -130,13 +128,14 @@ def _level_entry(short, kind, stats):
 
 
 def _merge_coincident_levels(entries):
-    """One entry per (kind, price): same-print window levels join labels."""
+    """Merge entries for the same kind, price, and print date."""
     merged = []
     by_key = {}
     for entry in entries:
-        first = by_key.get((entry["kind"], entry["price"]))
+        key = (entry["kind"], entry["price"], entry["date"])
+        first = by_key.get(key)
         if first is None:
-            by_key[(entry["kind"], entry["price"])] = entry
+            by_key[key] = entry
             merged.append(entry)
         else:
             first["label"] = f"{first['short']}+{entry['short']} {first['kind']}"
@@ -149,8 +148,8 @@ def _window_line(label, stats, last):
     high_pct = (stats["high"] / last - 1.0) * 100.0
     low_pct = (stats["low"] / last - 1.0) * 100.0
     return (
-        f"{label}: high {stats['high']:.2f} ({stats['high_date']}, {high_pct:+.1f}% above)"
-        f" | low {stats['low']:.2f} ({stats['low_date']}, {low_pct:+.1f}% below)"
+        f"{label}: high {stats['high']:.2f} ({stats['high_date']}, {high_pct:+.1f}% from close)"
+        f" | low {stats['low']:.2f} ({stats['low_date']}, {low_pct:+.1f}% from close)"
     )
 
 
@@ -160,8 +159,8 @@ def _report_from_open_high_low_close(open_high_low_close, instrument, today):
         return f"{instrument} unavailable"
     last = float(open_high_low_close["Close"].iloc[-1])
     lines = [f"{instrument} @ {last:.2f}"]
-    for _short, label, start in _windows(today, instrument):
-        lines.append(_window_line(label, window_high_low(open_high_low_close, start, today), last))
+    for _short, label, stats in _window_results(open_high_low_close, instrument, today):
+        lines.append(_window_line(label, stats, last))
     return "\n".join(lines)
 
 
