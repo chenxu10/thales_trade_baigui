@@ -12,7 +12,8 @@ Paul Tudor Jones on moving volume:
     when they are setting new highs, that is often the best time to sell."
 
 Built for USO (oil, the war instrument), but `instrument` is any yfinance
-ticker — the same levels logic applies to BNO, CL=F, GLD, SPY, BRK-B, TQQQ, ...
+ticker — the same levels logic applies to BNO, CL=F, GLD, SPY, BRK-B,
+TQQQ, ...
 
 ---
 * uv run python -m fentu.explatoryservices.high_low_levels [TICKER] --plot
@@ -51,7 +52,11 @@ def stop_zone(level, side):
 
 def window_high_low(open_high_low_close, start, end):
     """High/low prints and their dates for rows with start <= index <= end."""
-    window = open_high_low_close[(open_high_low_close.index >= pd.Timestamp(start)) & (open_high_low_close.index <= pd.Timestamp(end))]
+    in_window = (
+        (open_high_low_close.index >= pd.Timestamp(start))
+        & (open_high_low_close.index <= pd.Timestamp(end))
+    )
+    window = open_high_low_close[in_window]
     if window.empty:
         return None
     high = float(window["High"].max())
@@ -65,19 +70,28 @@ def window_high_low(open_high_low_close, start, end):
 
 
 def _windows(today, instrument):
-    """(short_name, label, start) per decision window, both ending at `today`.
+    """Return `(short, label, start)` windows ending today.
 
-    Every instrument reports the trailing 2mo and 6mo windows; USO (the war
-    instrument) additionally reports the regime since the 2026-02-28 US-Iran
-    war start. The 6mo window is universal — it is the source of every
-    ticker's resistance/support levels.
+    USO also includes the war-start window.
     """
-    two_mo_back = (pd.Timestamp(today) - pd.DateOffset(months=LOOKBACK_MONTHS)).date()
-    six_mo_back = (pd.Timestamp(today) - pd.DateOffset(months=LOOKBACK_MONTHS_LONG)).date()
-    windows = [("2mo", f"past {LOOKBACK_MONTHS}mo (since {two_mo_back})", two_mo_back)]
+    two_mo_back = (
+        pd.Timestamp(today) - pd.DateOffset(months=LOOKBACK_MONTHS)
+    ).date()
+    six_mo_back = (
+        pd.Timestamp(today) - pd.DateOffset(months=LOOKBACK_MONTHS_LONG)
+    ).date()
+    windows = [
+        ("2mo", f"past {LOOKBACK_MONTHS}mo (since {two_mo_back})", two_mo_back)
+    ]
     if instrument == DEFAULT_INSTRUMENT:
         windows.append(("war", f"since {WAR_START} (war start)", WAR_START))
-    windows.append(("6mo", f"past {LOOKBACK_MONTHS_LONG}mo (since {six_mo_back})", six_mo_back))
+    windows.append(
+        (
+            "6mo",
+            f"past {LOOKBACK_MONTHS_LONG}mo (since {six_mo_back})",
+            six_mo_back,
+        )
+    )
     return windows
 
 
@@ -103,7 +117,8 @@ def levels_view(open_high_low_close, instrument=DEFAULT_INSTRUMENT, today=None):
     """
     today = today if today is not None else date.today()
     entries = []
-    for short, _label, stats in _window_results(open_high_low_close, instrument, today):
+    results = _window_results(open_high_low_close, instrument, today)
+    for short, _label, stats in results:
         if stats is not None:
             entries.append(_level_entry(short, "high", stats))
             entries.append(_level_entry(short, "low", stats))
@@ -138,7 +153,9 @@ def _merge_coincident_levels(entries):
             by_key[key] = entry
             merged.append(entry)
         else:
-            first["label"] = f"{first['short']}+{entry['short']} {first['kind']}"
+            first["label"] = (
+                f"{first['short']}+{entry['short']} {first['kind']}"
+            )
     return merged
 
 
@@ -147,19 +164,25 @@ def _window_line(label, stats, last):
         return f"{label}: no data"
     high_pct = (stats["high"] / last - 1.0) * 100.0
     low_pct = (stats["low"] / last - 1.0) * 100.0
-    return (
-        f"{label}: high {stats['high']:.2f} ({stats['high_date']}, {high_pct:+.1f}% from close)"
-        f" | low {stats['low']:.2f} ({stats['low_date']}, {low_pct:+.1f}% from close)"
+    high_line = (
+        f"high {stats['high']:.2f} ({stats['high_date']}, "
+        f"{high_pct:+.1f}% from close)"
     )
+    low_line = (
+        f"low {stats['low']:.2f} ({stats['low_date']}, "
+        f"{low_pct:+.1f}% from close)"
+    )
+    return f"{label}: {high_line} | {low_line}"
 
 
 def _report_from_open_high_low_close(open_high_low_close, instrument, today):
-    """The report from a pre-built frame (None/empty -> "<ticker> unavailable")."""
+    """Report from a pre-built frame; missing history means unavailable."""
     if open_high_low_close is None or open_high_low_close.empty:
         return f"{instrument} unavailable"
     last = float(open_high_low_close["Close"].iloc[-1])
     lines = [f"{instrument} @ {last:.2f}"]
-    for _short, label, stats in _window_results(open_high_low_close, instrument, today):
+    results = _window_results(open_high_low_close, instrument, today)
+    for _short, label, stats in results:
         lines.append(_window_line(label, stats, last))
     return "\n".join(lines)
 
@@ -175,54 +198,71 @@ _LEVEL_STYLE = {
 }
 
 
-def plot_high_low_levels(open_high_low_close, instrument, today=None, ax=None, show=True):
-    """Chart the regime: close since (war start | 6mo ago), old highs/lows.
-
-    Each DISTINCT level is a signal line (2mo dashed, war dotted, the
-    trailing-6mo resistance/support SOLID — the six-month high/low, named
-    support/resistance regardless of ticker) with a marker at its print date.
-    Windows printing the same level share one merged line ("2mo+6mo high"), so
-    every legend swatch matches a visible line. The shaded band JUST BEYOND a
-    level is where PTJ says the stops cluster — "buy stops" above old highs,
-    "sell stops" below old lows. Pure of fetching: pass a pre-built
-    open_high_low_close frame.
-    """
+def plot_high_low_levels(
+    open_high_low_close, instrument, today=None, ax=None, show=True
+):
+    """Plot prices, high/low levels, and stop-cluster zones."""
     import matplotlib.pyplot as plt
 
     if ax is None:
         _, ax = plt.subplots(figsize=(11, 6))
     today = today if today is not None else date.today()
     close = open_high_low_close["Close"]
-    regime_start = WAR_START if instrument == DEFAULT_INSTRUMENT else (
-        pd.Timestamp(today) - pd.DateOffset(months=LOOKBACK_MONTHS_LONG)
+    right_edge = _plot_close_history(
+        ax, close, instrument, today
     )
-    regime = close[close.index >= pd.Timestamp(regime_start)]
-    if regime.empty:
-        regime = close
-
-    ax.plot(regime.index, regime.values, color="black", lw=1.2, label="close")
-    for entry in levels_view(open_high_low_close, instrument=instrument, today=today):
-        style = _LEVEL_STYLE[(entry["short"], entry["kind"])]
-        _draw_level(ax, entry, style, regime.index[-1])
-
-    ax.set_title(f"{instrument} — old highs/lows & stop clusters (PTJ moving volume)")
-    ax.legend(fontsize=8, loc="best")
-    ax.grid(True, alpha=0.3)
+    _draw_levels(ax, open_high_low_close, instrument, today, right_edge)
+    _style_levels_plot(ax, instrument)
     if show:
         plt.show()
     return ax
 
 
+def _plot_close_history(ax, close, instrument, today):
+    regime_start = WAR_START
+    if instrument != DEFAULT_INSTRUMENT:
+        regime_start = (
+            pd.Timestamp(today) - pd.DateOffset(months=LOOKBACK_MONTHS_LONG)
+        )
+    regime = close[close.index >= pd.Timestamp(regime_start)]
+    if regime.empty:
+        regime = close
+    ax.plot(regime.index, regime.values, color="black", lw=1.2, label="close")
+    return regime.index[-1]
+
+
+def _draw_levels(ax, history, instrument, today, right_edge):
+    entries = levels_view(history, instrument=instrument, today=today)
+    for entry in entries:
+        style = _LEVEL_STYLE[(entry["short"], entry["kind"])]
+        _draw_level(ax, entry, style, right_edge)
+
+
+def _style_levels_plot(ax, instrument):
+    ax.set_title(
+        f"{instrument} — old highs/lows & stop clusters (PTJ moving volume)"
+    )
+    ax.legend(fontsize=8, loc="best")
+    ax.grid(True, alpha=0.3)
+
+
 def _draw_level(ax, entry, style, right_edge):
     """One signal line + its print-date marker + the stop-cluster band."""
     color, price = style["color"], entry["price"]
-    ax.axhline(price, color=color, ls=style["ls"], lw=1.1,
-               label=f"{entry['label']} {price:.2f}")
-    ax.plot([pd.Timestamp(entry["date"])], [price], marker="o", color=color, ms=6)
+    ax.axhline(
+        price, color=color, ls=style["ls"], lw=1.1,
+        label=f"{entry['label']} {price:.2f}",
+    )
+    ax.plot(
+        [pd.Timestamp(entry["date"])], [price], marker="o",
+        color=color, ms=6,
+    )
     lo, hi = entry["stop_zone"]
     ax.axhspan(lo, hi, color=color, alpha=0.12)
-    ax.text(right_edge, (lo + hi) / 2.0, f"{entry['stop_side']} stops",
-            color=color, fontsize=8, ha="right", va="center")
+    ax.text(
+        right_edge, (lo + hi) / 2.0, f"{entry['stop_side']} stops",
+        color=color, fontsize=8, ha="right", va="center",
+    )
 
 
 def main(argv=None):
@@ -230,10 +270,11 @@ def main(argv=None):
     want_plot = "--plot" in args
     tickers = [a for a in args if not a.startswith("-")]
     instrument = tickers[0] if tickers else DEFAULT_INSTRUMENT
-    open_high_low_close = ReturnsRepository().try_fetch_open_high_low_close(instrument)
-    print(_report_from_open_high_low_close(open_high_low_close, instrument, date.today()))
-    if want_plot and open_high_low_close is not None and not open_high_low_close.empty:
-        plot_high_low_levels(open_high_low_close, instrument)
+    history = ReturnsRepository().try_fetch_open_high_low_close(instrument)
+    report = _report_from_open_high_low_close(history, instrument, date.today())
+    print(report)
+    if want_plot and history is not None and not history.empty:
+        plot_high_low_levels(history, instrument)
 
 
 if __name__ == "__main__":
